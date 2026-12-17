@@ -1,0 +1,273 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FlightTrace • Flight review</title>
+<style>
+* {
+    box-sizing: border-box
+}
+
+body {
+    margin: auto;
+    max-width: 1150px;
+    background: #f1f5f7;
+    color: #122e45;
+    font: 15px system-ui;
+    padding: 24px
+}
+
+header,
+nav,
+.line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px
+}
+
+h1 {
+    letter-spacing: -1px;
+    font-size: 28px;
+    margin: 0
+}
+
+small,
+label {
+    font-size: 13px;
+    color: #466176
+}
+
+button,
+select,
+a {
+    font: inherit;
+    border: 1px solid #c2cfd6;
+    padding: 8px 13px;
+    background: white;
+    color: inherit;
+    border-radius: 6px;
+    cursor: pointer
+}
+
+button[aria-pressed=true] {
+    background: #14344b;
+    color: white
+}
+
+main {
+    background: white;
+    border: 1px solid #dae4e9;
+    border-radius: 12px;
+    margin: 17px 0;
+    padding: 20px
+}
+
+strong {
+    font-variant-numeric: tabular-nums
+}
+
+#clock {
+    font: 600 21px monospace
+}
+
+canvas,
+input {
+    width: 100%;
+    cursor: crosshair;
+    accent-color: #007868
+}
+
+canvas {
+    height: 390px
+}
+
+input {
+    cursor: pointer;
+    margin: 10px 0
+}
+
+#metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+    gap: 10px;
+    margin: 18px 0
+}
+
+#metrics strong {
+    display: block;
+    font-size: 19px
+}
+
+footer {
+    line-height: 1.7;
+    color: #496174;
+    font-size: 13px
+}
+
+a {
+    text-decoration: none
+}
+
+select {
+    max-width: 100%
+}
+
+span {
+    font-weight: 600
+}
+
+p {
+    line-height: 1.5
+}
+</style>
+<header>
+<div>
+<h1>FlightTrace</h1>
+<small>DJI Fly · Gulf Standard Time (UTC+4)</small>
+</div>
+<nav id="nav">
+</nav>
+</header>
+<main>
+<div class="line">
+<strong id="clock">
+</strong>
+<span id="state">
+</span>
+<select aria-label="Jump to event" id="jump">
+</select>
+</div>
+<div id="metrics">
+</div>
+<div class="line">
+<small>Elapsed seconds · Select any point to inspect a frame</small>
+<div>
+<span style="color:#007868">■ ActiveTrack</span> &nbsp; <span style="color:#bc481c">■ Recording</span> &nbsp; <span style="color:#315dae">│ Photo flag</span>
+</div>
+</div>
+<canvas id="plot">
+</canvas>
+<input type="range" min="0" id="slider" aria-label="Telemetry frame">
+<div class="line">
+<button id="prev">← Frame</button>
+<small id="index">
+</small>
+<button id="next">Frame →</button>
+</div>
+</main>
+<footer>
+<nav>
+<a href="results/Figures.pdf">Research figures ↗</a>
+<a href="results/events.csv">Events CSV</a>
+<a href="results/media_comparison.csv">SD comparison</a>
+<a href="results/controls.csv">Controls</a>
+<a href="results/flights.csv">Flights</a>
+</nav>
+<p>Tracking mode cannot identify a subject. Shaded intervals show recorded states. Controller input is the largest absolute stick deflection. The yaw display uses signed angles and wraps at ±180°. Check quality.csv for GPS availability.</p>
+</footer>
+<script>
+const logs = DATA_HERE;
+const el = id => document.getElementById(id),
+    cv = el('plot'),
+    s = el('slider'),
+    jump = el('jump');
+let f, idx = 0,
+    w;
+const rc = i => Math.max(...f.sticks.map(v => Math.abs(v[i])));
+
+function draw(i) {
+    idx = Math.min(Math.max(i, 0), f.x.length - 1);
+    i = idx;
+    s.value = i;
+    el('clock').textContent = f.date + ' · ' + f.time[i] + ' GST';
+    el('state').textContent = f.mode[i] + (f.video[i] ? ' · REC' : '') + (f.photo[i] ? ' · PHOTO' : '') + (f.shutter[i] ? ' · SHUTTER' : '');
+    el('index').textContent = 'Frame ' + (i + 1) + ' / ' + f.x.length + '   ·   ' + f.x[i].toFixed(3) + ' s';
+    el('metrics').innerHTML = [
+        ['Height', f.height[i] + ' m'],
+        ['Speed', f.speed[i].toFixed(2) + ' m/s'],
+        ['Gimbal pitch', f.pitch[i] + '°'],
+        ['Aircraft yaw', f.yaw[i] + '°'],
+        ['Stick input', Math.round(rc(i) * 100) + '%'],
+        ['Battery', f.charge[i] + '%'],
+        ['Temperature', f.temp[i] + ' °C']
+    ].map(([a, b]) => '<div><small>' + a + '</small><strong>' + b + '</strong></div>').join('');
+    w = cv.clientWidth;
+    cv.width = w * 2;
+    cv.height = 780;
+    const c = cv.getContext('2d');
+    c.scale(2, 2);
+    c.font = '12px system-ui';
+    const X = t => 74 + (w - 95) * t / f.x.at(-1);
+    for (let j = 0; j < f.x.length; j++) {
+        let x = X(f.x[j]);
+        if (f.video[j] || f.track[j]) {
+            c.fillStyle = f.video[j] ? '#ffd7bc' : '#dff2eb';
+            c.fillRect(x, 5, X(f.x[j + 1] ?? f.x[j]) - x + .45, 352)
+        }
+        if (f.photo[j]) {
+            c.fillStyle = '#315dae';
+            c.fillRect(x, 0, 2, 362)
+        }
+    };
+    [
+        ['Height', f.height, f.low, f.high],
+        ['Speed', f.speed, 0, f.maxSpeed],
+        ['Pitch', f.pitch, -90, 30],
+        ['Yaw', f.yaw, -180, 180],
+        ['Sticks', f.x.map((_, k) => rc(k)), 0, 1]
+    ].forEach(([title, a, lo, hi], r) => {
+        let y = 8 + r * 71;
+        c.fillStyle = '#466176';
+        c.fillText(title, 1, y + 32);
+        c.fillText(hi, 52, y + 8);
+        c.fillText(lo, 43, y + 59);
+        c.fillStyle = '#c9d6de';
+        c.fillRect(74, y + 59, w - 95, 1);
+        c.beginPath();
+        a.forEach((v, j) => {
+            let z = y + 59 - 59 * (v - lo) / (hi - lo);
+            if (j && title === 'Yaw' && Math.abs(v - a[j - 1]) > 180) c.moveTo(X(f.x[j]), z);
+            else c.lineTo(X(f.x[j]), z)
+        });
+        c.strokeStyle = '#163851';
+        c.stroke()
+    });
+    c.fillStyle = '#b44121';
+    c.fillRect(X(f.x[i]), 0, 1.6, 362);
+    c.fillStyle = '#466176';
+    let n = w < 600 ? 4 : 10;
+    for (let k = 0; k <= n; k++) {
+        let t = f.x.at(-1) * k / n;
+        c.fillText(t.toFixed(0), X(t) - 6, 380)
+    }
+}
+
+function selectFlight(k) {
+    f = logs[k];
+    f.low = Math.min(-.5, Math.floor(f.height.reduce((a, b) => Math.min(a, b))));
+    f.high = Math.max(2.5, Math.ceil(f.height.reduce((a, b) => Math.max(a, b))));
+    f.maxSpeed = Math.max(3.5, Math.ceil(f.speed.reduce((a, b) => Math.max(a, b))));
+    s.max = f.x.length - 1;
+    [...el('nav').children].forEach((b, j) => b.setAttribute('aria-pressed', j === k));
+    jump.innerHTML = '<option value="0">Jump to event</option>';
+    f.x.forEach((t, j) => {
+        for (let key of ['track', 'video', 'photo', 'shutter'])
+            if (f[key][j] && !f[key][j - 1]) jump.add(new Option(f.time[j] + ' · ' + key, j))
+    });
+    draw(0)
+}
+logs.forEach((_, i) => {
+    let b = document.createElement('button');
+    b.textContent = 'Flight ' + (i + 1);
+    b.onclick = () => selectFlight(i);
+    el('nav').append(b)
+});
+s.oninput = () => draw(+s.value);
+jump.onchange = () => draw(+jump.value);
+el('prev').onclick = () => draw(idx - 1);
+el('next').onclick = () => draw(idx + 1);
+cv.onclick = e => {
+    let t = (e.offsetX - 74) / (w - 95) * f.x.at(-1);
+    draw(f.x.reduce((a, v, j) => Math.abs(v - t) < Math.abs(f.x[a] - t) ? j : a, 0))
+};
+window.onresize = () => draw(idx);
+selectFlight(0)
+</script></html>
