@@ -78,8 +78,8 @@ def analyze_flight(i, path):
     )
     summary = dict(
         flight=i,
-        start=clock(ts.iloc[0]),
-        end=clock(ts.iloc[-1]),
+        start_gst=clock(ts.iloc[0]),
+        end_gst=clock(ts.iloc[-1]),
         span_s=x[-1],
         airborne_s=sec(air),
         active_track_s=sec(track),
@@ -96,7 +96,7 @@ def analyze_flight(i, path):
         estimated_horizontal_travel_m=dt[air] @ speed[air],
         initial_charge_pct=col("battery.chargeLevel")[0],
         end_charge_pct=col("battery.chargeLevel")[-1],
-        peak_battery_C=col("battery.temperature").max(),
+        peak_battery_c=col("battery.temperature").max(),
     )
     for label, mask in [
         ("ActiveTrack", track),
@@ -203,6 +203,21 @@ def is_video(name):
     return name.lower().endswith(".mp4")
 
 
+def media_columns(window):
+    """Every column of media_comparison.csv, in order, whatever the data holds."""
+    columns = ["id", "name", "created_gst", "card_status", "log_status", "flight"]
+    for k in ["shutter", "photo"]:
+        columns += [
+            f"{k}_count_next_{window:g}s",
+            f"{k}_forward_s",
+            f"{k}_forward_gst",
+            f"{k}_shared_with",
+            f"{k}_nearest_gst",
+            f"{k}_minus_card_s",
+        ]
+    return columns + ["video_nearest_gst", "video_minus_card_s", "video_end_minus_card_s"]
+
+
 def compare_media(inventory, stats, events, window=WINDOW):
     """Keep unmatched entries. Never choose arbitrarily between overlapping logs."""
     media = []
@@ -210,18 +225,18 @@ def compare_media(inventory, stats, events, window=WINDOW):
         return media
     for r, t in read_inventory(inventory):
         row = dict(
-            sd_id=r.id,
-            file=r.name,
+            id=r.id,
+            name=r.name,
             created_gst=clock(t),
-            allocation="unallocated" if r.flag == 2 else "allocated",
+            card_status="deleted" if r.flag == 2 else "live",
         )
         matches = [
             s["flight"]
             for s in stats
-            if pd.Timestamp(s["start"]) <= t <= pd.Timestamp(s["end"])
+            if pd.Timestamp(s["start_gst"]) <= t <= pd.Timestamp(s["end_gst"])
         ]
         flight = matches[0] if len(matches) == 1 else None
-        row["status"] = (
+        row["log_status"] = (
             "in log" if flight else ("ambiguous" if matches else "outside logs")
         )
         row["flight"] = flight
@@ -229,8 +244,9 @@ def compare_media(inventory, stats, events, window=WINDOW):
             candidates = [
                 e for e in events if e["flight"] == flight and e["event"] == k
             ]
+            key = k.lower()
             if flight and k != "Video":
-                row[f"{k}_count_next_{window:g}s"] = 0
+                row[f"{key}_count_next_{window:g}s"] = 0
             if candidates:
 
                 def delta(e):
@@ -238,27 +254,27 @@ def compare_media(inventory, stats, events, window=WINDOW):
 
                 if k != "Video":
                     later = [e for e in candidates if 0 <= delta(e) <= window]
-                    row[f"{k}_count_next_{window:g}s"] = len(later)
+                    row[f"{key}_count_next_{window:g}s"] = len(later)
                     if later:
-                        row[k + "_forward_s"] = delta(later[0])
-                        row[k + "_forward_gst"] = later[0]["start_gst"]
+                        row[key + "_forward_s"] = delta(later[0])
+                        row[key + "_forward_gst"] = later[0]["start_gst"]
                 e = min(candidates, key=lambda e: abs(delta(e)))
-                row[k + "_nearest_gst"] = e["start_gst"]
-                row[k + "_minus_sd_s"] = delta(e)
+                row[key + "_nearest_gst"] = e["start_gst"]
+                row[key + "_minus_card_s"] = delta(e)
                 if k == "Video":
-                    row["Video_end_minus_sd_s"] = (
+                    row["video_end_minus_card_s"] = (
                         pd.Timestamp(e["end_gst"]) - t
                     ).total_seconds()
         media.append(row)
     for row in media:
-        for k in ["Shutter", "Photo"]:
-            key = (row["flight"], row.get(k + "_forward_gst"))
-            if key[1]:
+        for k in ["shutter", "photo"]:
+            match = (row["flight"], row.get(k + "_forward_gst"))
+            if match[1]:
                 row[k + "_shared_with"] = "; ".join(
-                    other["file"]
+                    other["name"]
                     for other in media
                     if other is not row
-                    and (other["flight"], other.get(k + "_forward_gst")) == key
+                    and (other["flight"], other.get(k + "_forward_gst")) == match
                 )
     return media
 
@@ -273,11 +289,11 @@ def explain_presses(media, events):
     for e in (e for e in events if e["event"] == "Shutter"):
         t = pd.Timestamp(e["start_gst"])
         stills = [
-            m["file"]
+            m["name"]
             for m in media
             if m["flight"] == e["flight"]
-            and m.get("Shutter_forward_gst") == e["start_gst"]
-            and not is_video(m["file"])
+            and m.get("shutter_forward_gst") == e["start_gst"]
+            and not is_video(m["name"])
         ]
         changes = [
             (round((pd.Timestamp(v[edge]) - t).total_seconds(), 6), label)
@@ -309,8 +325,9 @@ def clock_offsets(media):
     """
     rows = []
     for k in ["Shutter", "Photo"]:
-        stills = [m for m in media if m["flight"] and not is_video(m["file"])]
-        v = [m[k + "_forward_s"] for m in stills if k + "_forward_s" in m]
+        stills = [m for m in media if m["flight"] and not is_video(m["name"])]
+        key = k.lower() + "_forward_s"
+        v = [m[key] for m in stills if key in m]
         if not v:
             continue
         low, high = min(v), max(v)

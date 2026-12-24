@@ -12,10 +12,22 @@ from .analysis import (
     compare_media,
     explain_presses,
     is_video,
+    media_columns,
 )
 from .figures import render
 
 SAMPLES = Path(__file__).resolve().parents[1] / "samples"
+
+CONTROL_COLUMNS = """flight group airborne_s mean_speed_mps stick_over_5_pct_of_time
+stick_over_10_pct_of_time stick_over_20_pct_of_time gimbal_pitch_min_deg
+gimbal_pitch_max_deg""".split()
+EVENT_COLUMNS = """flight event start_gst end_gst first_frame_zero_based
+last_frame_zero_based duration_s track_overlap_s mode_at_start height_m speed_mps
+gimbal_pitch_deg peak_stick_fraction""".split()
+PRESS_COLUMNS = """flight shutter_gst explained_by stills video_change
+video_lag_s""".split()
+CLOCK_COLUMNS = """signal in_log_stills matched_stills min_s median_s max_s spread_s
+fits_constant_lag lag_above_s lag_at_most_s""".split()
 
 
 def discover(folder):
@@ -52,8 +64,8 @@ def build(folder, output, window=WINDOW):
     results.mkdir(exist_ok=True, parents=True)
     before = {p: p.stat().st_mtime_ns for p in results.iterdir()}
 
-    def save(name, rows, empty_columns=()):
-        table = pd.DataFrame(rows) if rows else pd.DataFrame(columns=empty_columns)
+    def save(name, rows, columns=None):
+        table = pd.DataFrame(rows, columns=columns)
         for name_ in table:
             if name_ == "flight" or "_count_next_" in name_:
                 table[name_] = table[name_].astype("Int64")
@@ -64,14 +76,14 @@ def build(folder, output, window=WINDOW):
     save(
         "controls",
         [c for f in flights for c in f.controls],
-        ["flight", "group", "airborne_s"],
+        CONTROL_COLUMNS,
     )
-    save("events", events, ["flight", "event", "start_gst", "end_gst", "duration_s"])
+    save("events", events, EVENT_COLUMNS)
     save(
-        "media_comparison", media, ["sd_id", "file", "created_gst", "flight", "status"]
+        "media_comparison", media, media_columns(window)
     )
-    save("shutter_presses", presses, ["flight", "shutter_gst", "explained_by"])
-    save("clock_offsets", offsets, ["signal", "matched_stills", "min_s", "median_s", "max_s"])
+    save("shutter_presses", presses, PRESS_COLUMNS)
+    save("clock_offsets", offsets, CLOCK_COLUMNS)
     render([f.series for f in flights], media, results, window)
     stale = [p.name for p, m in before.items() if p.stat().st_mtime_ns == m]
     return describe(flights, media, presses, offsets, window, stale)
@@ -94,13 +106,13 @@ def describe(flights, media, presses, offsets, window, stale):
         if q["max_step_s"] > 1:
             lines.append(f"  Warning: largest gap between frames is {q['max_step_s']:.1f} s")
     if media:
-        stills = [m for m in media if m["flight"] and not is_video(m["file"])]
-        found = {k: sum(k + "_forward_s" in m for m in stills) for k in ("Shutter", "Photo")}
+        stills = [m for m in media if m["flight"] and not is_video(m["name"])]
+        found = {k: sum(k + "_forward_s" in m for m in stills) for k in ("shutter", "photo")}
         lines.append(
             f"Card: {len(stills)} stills fall inside a log. Within {window:g} s,"
-            f" {found['Shutter']} had a shutter press and {found['Photo']} a photo flag"
+            f" {found['shutter']} had a shutter press and {found['photo']} a photo flag"
         )
-        shared = [m["file"] for m in stills if m.get("Shutter_shared_with")]
+        shared = [m["name"] for m in stills if m.get("shutter_shared_with")]
         if shared:
             lines.append(f"  Warning: files share a shutter press: {', '.join(shared)}")
         loose = sum(p["explained_by"] == "nothing" for p in presses)

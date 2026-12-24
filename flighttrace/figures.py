@@ -62,7 +62,7 @@ def render(fs, media, out, window):
                     ax.plot(x[a], y, "|", color=c, ms=12, mew=1.8)
         ax.set(
             yticks=range(4),
-            yticklabels=["RC shutter", "Photo flag", "Recording", "ActiveTrack"],
+            yticklabels=["Shutter press", "Photo flag", "Recording", "ActiveTrack"],
             ylim=(-0.6, 3.6),
             xlim=(0, max(log["x"][-1] for log in fs) * 1.01),
         )
@@ -126,19 +126,19 @@ def render(fs, media, out, window):
     m = (
         pd.DataFrame(media)
         if media
-        else pd.DataFrame(columns=["file", "created_gst", "flight"])
+        else pd.DataFrame(columns=["name", "created_gst", "flight"])
     )
     m = m.sort_values("created_gst")
     m = m[
-        m.file.str.lower().str.endswith((".jpg", ".jpeg", ".pdf")) & m.flight.notna()
+        m["name"].str.lower().str.endswith((".jpg", ".jpeg", ".pdf")) & m.flight.notna()
     ].copy()
     fig, ax = plt.subplots(figsize=(max(11, len(m) * 0.8), 6.4))
     ax.tick_params(axis="x", labelsize=8)
     for field, label, c, marker in [
-        ("Shutter", "RC shutter", sea, "o"),
+        ("Shutter", "Shutter press", sea, "o"),
         ("Photo", "Photo flag", rust, "^"),
     ]:
-        name = field + "_forward_s"
+        name = field.lower() + "_forward_s"
         y = m[name].to_numpy(float) if name in m else np.full(len(m), np.nan)
         ax.scatter(np.arange(len(m)), y, s=70, c=c, marker=marker, label=label, zorder=3)
         for j in np.flatnonzero(np.isfinite(y)):
@@ -148,10 +148,10 @@ def render(fs, media, out, window):
             )
     ax.set(
         xticks=range(len(m)),
-        xticklabels=[Path(s).stem for s in m.file],
+        xticklabels=[Path(s).stem for s in m["name"]],
         xlim=(-0.6, max(len(m), 1) - 0.2),
-        ylabel="Seconds after SD creation",
-        xlabel="SD filename",
+        ylabel="Seconds after card time",
+        xlabel="Card filename",
     )
     if m.empty:
         ax.text(
@@ -167,7 +167,7 @@ def render(fs, media, out, window):
     save(
         fig,
         f"{len(fs)+2:02d}_shutter",
-        "Controller and camera signals near SD creation times",
+        "Shutter presses and photo flags near card times",
         f"Each column shows the first event in the next {window:g} seconds of the same log.",
         "Exploratory window. A missing marker means no qualifying event. Timing alone cannot establish file identity.",
     )

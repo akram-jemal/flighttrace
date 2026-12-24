@@ -198,7 +198,7 @@ td button {
 <nav>
 <a href="results/Figures.pdf">Research figures ↗</a>
 <a href="results/events.csv">Events CSV</a>
-<a href="results/media_comparison.csv">SD comparison</a>
+<a href="results/media_comparison.csv">Card comparison</a>
 <a href="results/shutter_presses.csv">Shutter presses</a>
 <a href="results/clock_offsets.csv">Clock offsets</a>
 <a href="results/controls.csv">Controls</a>
@@ -328,18 +328,19 @@ document.onkeydown = e => {
 // Jump from a card file to the frame where its matching event began.
 function eventCell(m, kind) {
     const td = document.createElement('td'),
-        offset = m[kind + '_forward_s'];
+        key = kind.toLowerCase(),
+        offset = m[key + '_forward_s'];
     if (offset === undefined) {
-        td.textContent = m.flight && !(kind === 'Photo' && /\.mp4$/i.test(m.file)) ? 'none' : '—';
+        td.textContent = m.flight && !(kind === 'Photo' && /\.mp4$/i.test(m.name)) ? 'none' : '—';
         return td
     }
     const b = document.createElement('button'),
-        shared = m[kind + '_shared_with'];
+        shared = m[key + '_shared_with'];
     b.textContent = '+' + offset.toFixed(3) + ' s';
     b.onclick = () => {
         selectFlight(m.flight - 1);
-        const flag = f[kind.toLowerCase()],
-            time = m[kind + '_forward_gst'].slice(11, 23);
+        const flag = f[key],
+            time = m[key + '_forward_gst'].slice(11, 23);
         draw(f.time.findIndex((t, j) => t === time && flag[j] && !flag[j - 1]));
         el('clock').scrollIntoView({ block: 'center' })
     };
@@ -349,7 +350,7 @@ function eventCell(m, kind) {
 }
 media.forEach(m => {
     const tr = document.createElement('tr');
-    [m.file, m.created_gst.slice(0, 19).replace('T', ' '), m.allocation === 'unallocated' ? 'deleted entry' : 'live', m.flight ?? m.status].forEach(v => {
+    [m.name, m.created_gst.slice(0, 19).replace('T', ' '), m.card_status, m.flight ?? m.log_status].forEach(v => {
         const td = document.createElement('td');
         td.textContent = v;
         tr.append(td)
