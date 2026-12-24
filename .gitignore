@@ -10,7 +10,6 @@ __pycache__/
 *.key
 *.log
 *.txt
-!requirements.txt
 *.json
 *.csv
 !samples/flight_1.csv
@@ -20,6 +19,8 @@ __pycache__/
 *.dat
 *.DAT
 *.TXT
+# Keep this after *.TXT. Git ignores case on macOS and Windows.
+!requirements.txt
 *.zip
 *.rar
 *.mp4
