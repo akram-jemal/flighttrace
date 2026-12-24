@@ -117,6 +117,39 @@ span {
 p {
     line-height: 1.5
 }
+
+h2 {
+    font-size: 19px;
+    margin: 0 0 4px
+}
+
+.scroll {
+    overflow-x: auto;
+    margin-top: 12px
+}
+
+table {
+    border-collapse: collapse;
+    width: 100%;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums
+}
+
+th,
+td {
+    text-align: left;
+    padding: 6px 12px 6px 0;
+    border-bottom: 1px solid #e4ebef
+}
+
+th {
+    font-size: 13px;
+    color: #466176
+}
+
+td button {
+    padding: 3px 9px
+}
 </style>
 <header>
 <div>
@@ -138,9 +171,9 @@ p {
 <div id="metrics">
 </div>
 <div class="line">
-<small>Elapsed seconds · Select any point to inspect a frame</small>
+<small>Elapsed seconds · Select any point, or use the ← and → keys (Shift for 10 frames)</small>
 <div>
-<span style="color:#007868">■ ActiveTrack</span> &nbsp; <span style="color:#bc481c">■ Recording</span> &nbsp; <span style="color:#315dae">│ Photo flag</span>
+<span style="color:#007868">■ ActiveTrack</span> &nbsp; <span style="color:#bc481c">■ Recording</span> &nbsp; <span style="color:#315dae">│ Photo flag</span> &nbsp; <span>╷ Shutter press</span>
 </div>
 </div>
 <canvas id="plot">
@@ -153,18 +186,28 @@ p {
 <button id="next">Frame →</button>
 </div>
 </main>
+<main id="card">
+<h2>Files on the card</h2>
+<small id="cardnote"></small>
+<div class="scroll"><table>
+<thead><tr><th>File</th><th>Card time</th><th>Status</th><th>Flight</th><th>Shutter press</th><th>Photo flag</th></tr></thead>
+<tbody id="files"></tbody>
+</table></div>
+</main>
 <footer>
 <nav>
 <a href="results/Figures.pdf">Research figures ↗</a>
 <a href="results/events.csv">Events CSV</a>
 <a href="results/media_comparison.csv">SD comparison</a>
+<a href="results/shutter_presses.csv">Shutter presses</a>
+<a href="results/clock_offsets.csv">Clock offsets</a>
 <a href="results/controls.csv">Controls</a>
 <a href="results/flights.csv">Flights</a>
 </nav>
 <p>Tracking mode cannot identify a subject. Shaded intervals show recorded states. Controller input is the largest absolute stick deflection. The yaw display uses signed angles and wraps at ±180°. Check quality.csv for GPS availability.</p>
 </footer>
 <script>
-const logs = DATA_HERE;
+const { logs, media, window: matchWindow } = DATA_HERE;
 const el = id => document.getElementById(id),
     cv = el('plot'),
     s = el('slider'),
@@ -179,7 +222,7 @@ function draw(i) {
     s.value = i;
     el('clock').textContent = f.date + ' · ' + f.time[i] + ' GST';
     el('state').textContent = f.mode[i] + (f.video[i] ? ' · REC' : '') + (f.photo[i] ? ' · PHOTO' : '') + (f.shutter[i] ? ' · SHUTTER' : '');
-    el('index').textContent = 'Frame ' + (i + 1) + ' / ' + f.x.length + '   ·   ' + f.x[i].toFixed(3) + ' s';
+    el('index').textContent = 'Frame ' + f.frame[i] + ' (from zero)' + '   ·   ' + f.x[i].toFixed(3) + ' s';
     el('metrics').innerHTML = [
         ['Height', f.height[i] + ' m'],
         ['Speed', f.speed[i].toFixed(2) + ' m/s'],
@@ -202,9 +245,16 @@ function draw(i) {
             c.fillStyle = f.video[j] ? '#ffd7bc' : '#dff2eb';
             c.fillRect(x, 5, X(f.x[j + 1] ?? f.x[j]) - x + .45, 352)
         }
+    };
+    // Draw events after all shading so that no band can cover them.
+    for (let j = 0; j < f.x.length; j++) {
         if (f.photo[j]) {
             c.fillStyle = '#315dae';
-            c.fillRect(x, 0, 2, 362)
+            c.fillRect(X(f.x[j]), 0, 2, 362)
+        }
+        if (f.shutter[j] && !f.shutter[j - 1]) {
+            c.fillStyle = '#122e45';
+            c.fillRect(X(f.x[j]) - 1, 350, 3, 12)
         }
     };
     [
@@ -233,11 +283,11 @@ function draw(i) {
     c.fillStyle = '#b44121';
     c.fillRect(X(f.x[i]), 0, 1.6, 362);
     c.fillStyle = '#466176';
-    let n = w < 600 ? 4 : 10;
-    for (let k = 0; k <= n; k++) {
-        let t = f.x.at(-1) * k / n;
-        c.fillText(t.toFixed(0), X(t) - 6, 380)
-    }
+    const span = f.x.at(-1),
+        steps = [1, 2, 5, 10, 20, 30, 60, 120, 300, 600, 1200, 1800, 3600],
+        step = steps.find(v => span / v <= (w < 600 ? 5 : 12)) ?? 7200;
+    c.textAlign = 'center';
+    for (let t = 0; t <= span; t += step) c.fillText(t, X(t), 380)
 }
 
 function selectFlight(k) {
@@ -268,6 +318,47 @@ cv.onclick = e => {
     let t = (e.offsetX - 74) / (w - 95) * f.x.at(-1);
     draw(f.x.reduce((a, v, j) => Math.abs(v - t) < Math.abs(f.x[a] - t) ? j : a, 0))
 };
+document.onkeydown = e => {
+    const way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!way || e.metaKey || e.ctrlKey || e.altKey || e.target === jump) return;
+    e.preventDefault();
+    draw(idx + way * (e.shiftKey ? 10 : 1))
+};
+
+// Jump from a card file to the frame where its matching event began.
+function eventCell(m, kind) {
+    const td = document.createElement('td'),
+        offset = m[kind + '_forward_s'];
+    if (offset === undefined) {
+        td.textContent = m.flight && !(kind === 'Photo' && /\.mp4$/i.test(m.file)) ? 'none' : '—';
+        return td
+    }
+    const b = document.createElement('button'),
+        shared = m[kind + '_shared_with'];
+    b.textContent = '+' + offset.toFixed(3) + ' s';
+    b.onclick = () => {
+        selectFlight(m.flight - 1);
+        const flag = f[kind.toLowerCase()],
+            time = m[kind + '_forward_gst'].slice(11, 23);
+        draw(f.time.findIndex((t, j) => t === time && flag[j] && !flag[j - 1]));
+        el('clock').scrollIntoView({ block: 'center' })
+    };
+    td.append(b);
+    if (shared) td.append(' also ' + shared);
+    return td
+}
+media.forEach(m => {
+    const tr = document.createElement('tr');
+    [m.file, m.created_gst.slice(0, 19).replace('T', ' '), m.allocation === 'unallocated' ? 'deleted entry' : 'live', m.flight ?? m.status].forEach(v => {
+        const td = document.createElement('td');
+        td.textContent = v;
+        tr.append(td)
+    });
+    tr.append(eventCell(m, 'Shutter'), eventCell(m, 'Photo'));
+    el('files').append(tr)
+});
+el('cardnote').textContent = 'First event within ' + matchWindow + ' s after the card time. Select an offset to see that frame. A match in time does not prove which file it made.';
+el('card').hidden = !media.length;
 window.onresize = () => draw(idx);
 selectFlight(0)
 </script></html>
