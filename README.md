@@ -8,7 +8,7 @@ We built this tool for a controlled indoor DJI Mavic Air 2 investigation. It pro
 
 ## Run the sample
 
-Download and extract the repository. Open a terminal in the directory containing this README. Use Python 3.12. On macOS or Linux run the following.
+Download and extract the repository. Open a terminal in the directory containing this README. Use Python 3.12 or newer. On macOS or Linux run the following.
 
 ```bash
 python3 -m venv .venv
@@ -27,7 +27,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
-Double-click **report/Open_FlightTrace.html**. Keep its results folder beside it. Select a flight, jump to a camera event and use the frame buttons to check the surrounding samples. The viewer needs no server.
+The program prints a short summary and any data quality warnings. Add `--open` to open the viewer when it finishes, or double-click **report/Open_FlightTrace.html**. Keep its results folder beside it. Select a flight, jump to a camera event and use the frame buttons or the ← and → keys to check the surrounding samples. The table of card files links each match to its frame. The viewer needs no server.
 
 ## Try one investigation
 
@@ -46,23 +46,29 @@ The [sample notes](samples/README.md) describe the three real flights and our se
 | events.csv | Start and end times, zero-based frame indices and camera angle at onset |
 | controls.csv | Time above 5%, 10% and 20% stick deflection by activity |
 | media_comparison.csv | Signed offsets to nearest events and qualifying forward matches |
-| quality.csv | Input SHA-256, repeated timestamps, largest gap, GPS and card status |
+| shutter_presses.csv | Each controller press, with the still or recording change that explains it |
+| clock_offsets.csv | Spread of the still offsets and the constant clock lag they allow |
+| quality.csv | Input SHA-256, skipped frames, repeated timestamps, largest gap, GPS and card status |
 
 We count each continuous run of a true flag once. A sample represents the interval to the next timestamp. Repeated timestamps preserve order and add zero time. A state active on the last row ends at that row for measurement. The actual stop may be later. Check large gaps before interpreting durations.
 
-The matching window includes 0 through 5 seconds after the card time. The nearest event can be earlier or much later. Check the signed offset and the forward count separately. A blank forward offset means no qualifying event. A row outside all logs or inside overlapping logs stays unmatched. The window was chosen for this experiment. Check clock drift and local time before applying it elsewhere.
+The matching window includes 0 through 5 seconds after the card time. The nearest event can be earlier or much later. Check the signed offset and the forward count separately. A blank forward offset means no qualifying event. A row outside all logs or inside overlapping logs stays unmatched. `Shutter_shared_with` and `Photo_shared_with` name other files matched to the same event. The window was chosen for this experiment. Check clock drift and local time before applying it elsewhere.
+
+`shutter_presses.csv` works in the other direction. A press marked `nothing` has no matching still in the inventory and no recording change in the two seconds after it. It may point to a missing file, or the camera may have ignored the press. In the sample all 18 presses are explained.
+
+`clock_offsets.csv` assumes card times are cut to whole seconds. A constant clock lag then spreads the offsets over less than one second. The sample shutter offsets spread over 0.898 seconds, which allows a card clock 2.10 to 2.20 seconds behind the phone. This does not rule out drift or sampling delay.
 
 The indoor records have no usable GPS fix. Integrated speed estimates horizontal travel, while yaw describes orientation. Neither supplies a geographical route. ActiveTrack cannot identify a person. File recovery, header inspection and password validation require separate evidence.
 
 ## Analyze your own files
 
-Keep private data outside the repository. Put one or more files in a separate input folder. Name them `flight_1.csv`, `flight_2.csv` and so on, starting at 1 without gaps. You can also use nested JSON arrays from the decoder with the same numbering. Use one format per flight. Match the [required columns](flighttrace/inputs.py) and the units in the sample. Use ISO 8601 timestamps with UTC offsets. Naive telemetry timestamps are interpreted as UTC.
+Keep private data outside the repository. Put one or more files in a separate input folder. Name them `flight_1.csv`, `flight_2.csv` and so on, starting at 1 without gaps. You can also use nested JSON arrays from the decoder with the same numbering. Use one format per flight. Match the [required columns](flighttrace/inputs.py) and the units in the sample. Use ISO 8601 timestamps with UTC offsets. Naive telemetry timestamps are interpreted as UTC. Frames with a blank field are skipped and counted in `quality.csv`, never filled in. A file is rejected if more than 5% of its frames are incomplete. Frame numbers always refer to the source file, counting from zero.
 
 ```bash
 python -m flighttrace --input ../my-logs --output ../my-report
 ```
 
-Use a fresh output directory per case. A rerun replaces matching outputs. If your folder has no `media.csv`, the flight plots still work. FlightTrace never substitutes the sample inventory.
+Use a fresh output directory per case. A rerun replaces matching outputs and warns about older files left behind. If your folder has no `media.csv`, the flight plots still work. FlightTrace never substitutes the sample inventory.
 
 For card comparisons, include a UTF-8 file named `media.csv` alongside the flights.
 
@@ -96,7 +102,7 @@ The prompt hides input and the variable leaves scope when the subshell exits. Fo
 ## Build on the code
 
 - **Study another event.** Add the field to the appropriate list in `inputs.py`, supply it in your data, and add a named mask to the event loop in `analysis.py`. Use the edge tests as a starting point for held buttons and interrupted signals.
-- **Test another time window.** Change the forward comparison in `compare_media`, update the CSV column names and plot labels, and compare the counts with the five-second baseline. Keep the original timestamps intact.
+- **Test another time window.** Run with `--window 3` and a separate `--output` directory, then compare the counts with the five-second baseline. Column names and plot labels follow the window.
 - **Design a figure.** Use the elapsed time array in `figures.py` or read `events.csv` directly. The viewer template uses plain HTML, CSS and JavaScript.
 - **Repeat the experiment.** Record ground truth independently, keep unmodified controls and compare results by flight. Report how many events were missing or ambiguous.
 
@@ -104,4 +110,4 @@ The prompt hides input and the variable leaves scope when the subshell exits. Fo
 
 The public sample keeps flight times and case filenames. Review institutional permissions before release. The ignore file helps exclude common private outputs. Always inspect staged files with `git diff --cached --stat` and `git diff --cached`. Never commit secrets, raw case files or unreviewed reports. The HTML embeds telemetry. If you expose a key, revoke or rotate it.
 
-When citing this work, identify FlightTrace, the repository URL, the exact commit and the dataset used. Cite the upstream parser separately if you use the decoder. No redistribution license has been selected for this project or its data.
+When citing this work, identify FlightTrace, the repository URL, the exact commit and the dataset used. Cite the upstream parser separately if you use the decoder. The code is released under the [MIT License](LICENSE). The sample data describes a real experiment, so read the [sample notes](samples/README.md) before redistributing it.

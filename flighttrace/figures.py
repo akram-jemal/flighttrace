@@ -25,7 +25,7 @@ plt.rcParams.update(
 )
 
 
-def render(fs, media, out):
+def render(fs, media, out, window):
     pdf = PdfPages(out / "Figures.pdf")
 
     def save(fig, name, title, sub, foot):
@@ -134,20 +134,23 @@ def render(fs, media, out):
     ].copy()
     fig, ax = plt.subplots(figsize=(max(11, len(m) * 0.8), 6.4))
     ax.tick_params(axis="x", labelsize=8)
-    for j, r in enumerate(m.itertuples()):
-        for field, y, c, marker in [("Shutter", 1, sea, "o"), ("Photo", 0, blue, "s")]:
-            v = getattr(r, field + "_forward_s", np.nan)
-            if 0 <= v <= 5:
-                ax.scatter(j, y, s=85, c=c, marker=marker)
-                ax.text(j, y + 0.22, f"+{v:.2f}", ha="center", fontsize=9)
-            else:
-                ax.text(j, y, "—", ha="center")
+    for field, label, c, marker in [
+        ("Shutter", "RC shutter", sea, "o"),
+        ("Photo", "Photo flag", rust, "^"),
+    ]:
+        name = field + "_forward_s"
+        y = m[name].to_numpy(float) if name in m else np.full(len(m), np.nan)
+        ax.scatter(np.arange(len(m)), y, s=70, c=c, marker=marker, label=label, zorder=3)
+        for j in np.flatnonzero(np.isfinite(y)):
+            ax.annotate(
+                f"{y[j]:.2f}", (j, y[j]), (9, 0), textcoords="offset points", fontsize=8,
+                va="center",
+            )
     ax.set(
         xticks=range(len(m)),
         xticklabels=[Path(s).stem for s in m.file],
-        yticks=[0, 1],
-        yticklabels=["Photo flag", "RC shutter"],
-        ylim=(-0.5, 1.6),
+        xlim=(-0.6, max(len(m), 1) - 0.2),
+        ylabel="Seconds after SD creation",
         xlabel="SD filename",
     )
     if m.empty:
@@ -158,26 +161,29 @@ def render(fs, media, out):
             ha="center",
             transform=ax.transAxes,
         )
-    ax.grid(axis="x", alpha=0.18)
+    else:
+        ax.legend(loc="lower right", bbox_to_anchor=(1, 1), ncols=2, frameon=False)
+    ax.grid(alpha=0.18)
     save(
         fig,
         f"{len(fs)+2:02d}_shutter",
         "Controller and camera signals near SD creation times",
-        "Labels give seconds after SD creation. Each column shows the first event in the next 5 seconds of the same log.",
-        "Exploratory window. A dash means no qualifying event. Timing alone cannot establish file identity. ",
+        f"Each column shows the first event in the next {window:g} seconds of the same log.",
+        "Exploratory window. A missing marker means no qualifying event. Timing alone cannot establish file identity.",
     )
     pdf.close()
-    write_viewer(fs, out.parent)
+    write_viewer(fs, media, out.parent, window)
 
 
-def write_viewer(fs, destination):
+def write_viewer(fs, media, destination, window):
     bundle = []
     for f in fs:
         bundle.append({k: v.tolist() for k, v in f.items()})
     template = Path(__file__).with_name("viewer.html.in").read_text(encoding="utf8")
+    data = dict(logs=bundle, media=media, window=window)
     (destination / "Open_FlightTrace.html").write_text(
         template.replace(
-            "DATA_HERE", json.dumps(bundle, allow_nan=False).replace("</", "<\\/")
+            "DATA_HERE", json.dumps(data, allow_nan=False).replace("</", "<\\/")
         ),
         encoding="utf8",
     )
