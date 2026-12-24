@@ -45,11 +45,11 @@ class CaseTests(unittest.TestCase):
 
     def test_stills(self):
         rows = compare_media(SAMPLES / "media.csv", self.stats, self.events)
-        stills = [r for r in rows if r["flight"] and not r["file"].endswith(".MP4")]
+        stills = [r for r in rows if r["flight"] and not r["name"].endswith(".MP4")]
         self.assertEqual(len(stills), 13)
-        self.assertTrue(all(r["Shutter_count_next_5s"] == 1 for r in stills))
+        self.assertTrue(all(r["shutter_count_next_5s"] == 1 for r in stills))
         self.assertEqual(
-            [r["sd_id"] for r in stills if not r["Photo_count_next_5s"]],
+            [r["id"] for r in stills if not r["photo_count_next_5s"]],
             [96, 110, 118, 124],
         )
 
@@ -58,8 +58,8 @@ class CaseTests(unittest.TestCase):
             compare_media(SAMPLES / "absent.csv", self.stats, self.events), []
         )
         rows = compare_media(SAMPLES / "media.csv", self.stats * 2, self.events)
-        self.assertEqual(rows[0]["status"], "outside logs")
-        self.assertEqual(rows[1]["status"], "ambiguous")
+        self.assertEqual(rows[0]["log_status"], "outside logs")
+        self.assertEqual(rows[1]["log_status"], "ambiguous")
         self.assertIsNone(rows[1]["flight"])
 
     def test_edges(self):
@@ -90,8 +90,8 @@ class CaseTests(unittest.TestCase):
         self.assertEqual(reasons.count("still"), 13)
         self.assertEqual(reasons.count("video"), 5)
         self.assertEqual(len(reasons), 18)
-        self.assertFalse(any(r.get("Shutter_shared_with") for r in media))
-        fewer = [m for m in media if m["file"] != "_JI_0077.JPG"]
+        self.assertFalse(any(r.get("shutter_shared_with") for r in media))
+        fewer = [m for m in media if m["name"] != "_JI_0077.JPG"]
         loose = [
             p["shutter_gst"]
             for p in explain_presses(fewer, self.events)
@@ -112,9 +112,9 @@ class CaseTests(unittest.TestCase):
 
     def test_window_and_shared_press(self):
         rows = compare_media(SAMPLES / "media.csv", self.stats, self.events, 3)
-        stills = [r for r in rows if r["flight"] and not r["file"].endswith(".MP4")]
-        self.assertEqual(sum(r["Shutter_count_next_3s"] for r in stills), 11)
-        self.assertEqual(sum(r["Photo_count_next_3s"] for r in stills), 3)
+        stills = [r for r in rows if r["flight"] and not r["name"].endswith(".MP4")]
+        self.assertEqual(sum(r["shutter_count_next_3s"] for r in stills), 11)
+        self.assertEqual(sum(r["photo_count_next_3s"] for r in stills), 3)
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "media.csv"
             path.write_text(
@@ -123,7 +123,7 @@ class CaseTests(unittest.TestCase):
             )
             rows = compare_media(path, self.stats, self.events)
             self.assertEqual(
-                [r["Shutter_shared_with"] for r in rows], ["B.JPG", "A (1).JPG"]
+                [r["shutter_shared_with"] for r in rows], ["B.JPG", "A (1).JPG"]
             )
 
     def test_blank_and_invalid_frames(self):
@@ -158,3 +158,29 @@ class CaseTests(unittest.TestCase):
             page = (Path(folder) / "Open_FlightTrace.html").read_text(encoding="utf8")
             self.assertNotIn("DATA_HERE", page)
             self.assertIn("_JI_0077.JPG", page)
+
+    def test_columns_do_not_depend_on_the_data(self):
+        headers = []
+        for inventory in [
+            None,
+            "id,name,flag,created_gst\n1,A.JPG,1,2020-01-01 00:00:00\n",
+            (SAMPLES / "media.csv").read_text(),
+        ]:
+            with tempfile.TemporaryDirectory() as folder:
+                source, output = Path(folder) / "in", Path(folder) / "out"
+                source.mkdir()
+                frames = (SAMPLES / "flight_3.csv").read_text().splitlines()[:50]
+                (source / "flight_1.csv").write_text("\n".join(frames))
+                if inventory:
+                    (source / "media.csv").write_text(inventory)
+                build(source, output)
+                headers.append(
+                    {
+                        p.name: p.read_text().splitlines()[0]
+                        for p in (output / "results").glob("*.csv")
+                    }
+                )
+        self.assertEqual(headers[0], headers[1])
+        self.assertEqual(headers[0], headers[2])
+        for header in headers[0].values():
+            self.assertEqual(header, header.lower())
